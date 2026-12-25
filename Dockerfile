@@ -1,35 +1,13 @@
-# Multi-stage Dockerfile for all-in-one Slurm container on Rocky Linux 10
-# Stage 1: Build gosu from source with latest Go
-# Stage 2: Build Slurm RPMs
-# Stage 3: Runtime image with bash entrypoint
+# Multi-stage Dockerfile for all-in-one Slurm container on Rocky Linux 9 or 10
+# Stage 1: Build Slurm RPMs
+# Stage 2: Runtime image with bash entrypoint
+# Privilege dropping uses setpriv (util-linux, part of every EL @core install)
 
 ARG SLURM_VERSION
 ARG ROCKY_VERSION=10
-ARG GOSU_VERSION=1.20
 
 # ============================================================================
-# Stage 1: Build gosu from source
-# (pre-built binaries use an old Go version that triggers CVEs)
-# https://github.com/tianon/gosu/issues/136
-# ============================================================================
-FROM golang:1.26-bookworm AS gosu-builder
-
-ARG GOSU_VERSION
-ARG TARGETOS
-ARG TARGETARCH
-
-RUN set -ex \
-    && git clone --branch ${GOSU_VERSION} --depth 1 \
-       https://github.com/tianon/gosu.git /go/src/github.com/tianon/gosu \
-    && cd /go/src/github.com/tianon/gosu \
-    && go mod download \
-    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-       go build -v -trimpath -ldflags '-d -w' \
-       -o /go/bin/gosu . \
-    && chmod +x /go/bin/gosu
-
-# ============================================================================
-# Stage 2: Build Slurm RPMs
+# Stage 1: Build Slurm RPMs
 # ============================================================================
 FROM rockylinux/rockylinux:${ROCKY_VERSION} AS builder
 
@@ -37,10 +15,13 @@ ARG SLURM_VERSION
 ARG ROCKY_VERSION
 ARG TARGETARCH
 
-# Enable CRB/powertools and EPEL, install build dependencies
-# http-parser: RL10 lacks native packages, use RL9 RPMs as workaround
-# (https://support.schedmd.com/show_bug.cgi?id=21801)
-# RL8/9 have http-parser natively; RL8 uses "powertools" instead of "crb"
+# Enable CRB and EPEL, install build dependencies
+# slurmrestd HTTP parser, per platform:
+# - RL9: native http-parser
+# - RL10 + Slurm >= 26.05: native llhttp (http_parser/llhttp_parser plugin)
+# - RL10 + Slurm < 26.05: EL10 dropped http-parser and llhttp support was not
+#   backported to 25.x, so install the EL9 http-parser RPMs as a workaround
+#   (https://support.schedmd.com/show_bug.cgi?id=21801)
 RUN set -ex \
     && echo -e "retries=10\ntimeout=60" >> /etc/dnf/dnf.conf \
     && RPM_ARCH=$(case "${TARGETARCH}" in \
@@ -48,17 +29,21 @@ RUN set -ex \
          arm64) echo "aarch64" ;; \
          *) echo "Unsupported architecture: ${TARGETARCH}" && exit 1 ;; \
        esac) \
+    && SLURM_MM=$(echo "${SLURM_VERSION}" | awk -F. '{printf "%d%02d", $1, $2}') \
+    && USE_LLHTTP=no \
+    && if [ "${ROCKY_VERSION}" = "10" ] && [ "${SLURM_MM}" -ge 2605 ]; then USE_LLHTTP=yes; fi \
     && dnf makecache \
     && dnf -y install dnf-plugins-core epel-release wget \
     && crb enable \
     && dnf makecache \
-    && if [ "${ROCKY_VERSION}" = "10" ]; then \
+    && if [ "${ROCKY_VERSION}" = "10" ] && [ "${USE_LLHTTP}" = "no" ]; then \
          dnf -y install \
            https://download.rockylinux.org/pub/rocky/9/AppStream/${RPM_ARCH}/os/Packages/h/http-parser-2.9.4-6.el9.${RPM_ARCH}.rpm \
            https://download.rockylinux.org/pub/rocky/9/CRB/${RPM_ARCH}/os/Packages/h/http-parser-devel-2.9.4-6.el9.${RPM_ARCH}.rpm; \
        fi \
     && dnf -y install \
-       $( [ "${ROCKY_VERSION}" != "10" ] && echo "http-parser http-parser-devel" ) \
+       $( [ "${ROCKY_VERSION}" = "9" ] && echo "http-parser http-parser-devel" ) \
+       $( [ "${USE_LLHTTP}" = "yes" ] && echo "llhttp-devel" ) \
        autoconf \
        automake \
        bzip2 \
@@ -91,9 +76,9 @@ RUN set -ex \
        rpm-build \
        rpmdevtools \
        libjwt-devel \
-    && dnf -y install hdf5-devel || true \
-    && dnf -y install rrdtool-devel || true \
-    && dnf -y install man2html || true \
+       hdf5-devel \
+       rrdtool-devel \
+       man2html \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -114,7 +99,7 @@ RUN set -ex \
     && ls -lh /root/rpmbuild/RPMS/${RPM_ARCH}/
 
 # ============================================================================
-# Stage 3: Runtime image
+# Stage 2: Runtime image
 # ============================================================================
 FROM rockylinux/rockylinux:${ROCKY_VERSION}
 
@@ -128,9 +113,11 @@ ARG ROCKY_VERSION
 ARG TARGETARCH
 
 # Install runtime dependencies
-# http-parser: RL10 lacks native packages, use RL9 RPM as workaround
-# (https://support.schedmd.com/show_bug.cgi?id=21801)
-# RL8/9 have http-parser natively; RL8 uses "powertools" instead of "crb"
+# slurmrestd HTTP parser runtime lib, per platform:
+# - RL9: native http-parser
+# - RL10 + Slurm >= 26.05: native llhttp (AppStream)
+# - RL10 + Slurm < 26.05: EL9 http-parser RPM workaround
+#   (https://support.schedmd.com/show_bug.cgi?id=21801)
 RUN set -ex \
     && echo -e "retries=10\ntimeout=60" >> /etc/dnf/dnf.conf \
     && RPM_ARCH=$(case "${TARGETARCH}" in \
@@ -138,17 +125,21 @@ RUN set -ex \
          arm64) echo "aarch64" ;; \
          *) echo "Unsupported: ${TARGETARCH}" && exit 1 ;; \
        esac) \
+    && SLURM_MM=$(echo "${SLURM_VERSION}" | awk -F. '{printf "%d%02d", $1, $2}') \
+    && USE_LLHTTP=no \
+    && if [ "${ROCKY_VERSION}" = "10" ] && [ "${SLURM_MM}" -ge 2605 ]; then USE_LLHTTP=yes; fi \
     && dnf makecache \
     && dnf -y update \
     && dnf -y install dnf-plugins-core epel-release wget \
     && crb enable \
     && dnf makecache \
-    && if [ "${ROCKY_VERSION}" = "10" ]; then \
+    && if [ "${ROCKY_VERSION}" = "10" ] && [ "${USE_LLHTTP}" = "no" ]; then \
          dnf -y install \
            https://download.rockylinux.org/pub/rocky/9/AppStream/${RPM_ARCH}/os/Packages/h/http-parser-2.9.4-6.el9.${RPM_ARCH}.rpm; \
        fi \
     && dnf -y install \
-       $( [ "${ROCKY_VERSION}" != "10" ] && echo "http-parser" ) \
+       $( [ "${ROCKY_VERSION}" = "9" ] && echo "http-parser" ) \
+       $( [ "${USE_LLHTTP}" = "yes" ] && echo "llhttp" ) \
        bash \
        bash-completion \
        bzip2 \
@@ -173,6 +164,7 @@ RUN set -ex \
        python3 \
        python3-devel \
        readline \
+       util-linux \
        vim-enhanced \
        libjwt \
        openssh-server \
@@ -182,10 +174,6 @@ RUN set -ex \
        xz \
     && dnf clean all \
     && rm -rf /var/cache/dnf
-
-# Install gosu (built from source in previous stage)
-COPY --from=gosu-builder /go/bin/gosu /usr/local/bin/gosu
-RUN gosu --version && gosu nobody true
 
 # Install Slurm RPMs
 COPY --from=builder /root/rpmbuild/RPMS/*/*.rpm /tmp/rpms/

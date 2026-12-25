@@ -2,10 +2,10 @@
 
 .DEFAULT_GOAL := help
 
-SUPPORTED_VERSIONS := 24.11.7 25.05.9 25.11.9 26.05.6
-DEFAULT_VERSION := 26.05.6
+SUPPORTED_VERSIONS := 25.05.9 25.11.9 26.05.6 26.11.1
+DEFAULT_VERSION := 26.11.1
 
-SUPPORTED_ROCKY_VERSIONS := 8 9 10
+SUPPORTED_ROCKY_VERSIONS := 9 10
 DEFAULT_ROCKY_VERSION := 10
 ROCKY_VERSION ?= $(DEFAULT_ROCKY_VERSION)
 
@@ -38,11 +38,11 @@ help:  ## Show this help message
 	@echo "Multi-Version:"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "version" "Show current Slurm version"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "set-version" "Set Slurm version (VER=...)"
-	@printf "  ${CYAN}%-15s${RESET} %s\n" "set-os" "Set Rocky Linux version (OS=8|9|10)"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "set-os" "Set Rocky Linux version (OS=9|10)"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "build-all" "Build all version/OS combinations"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make set-version VER=26.05.6"
+	@echo "  make set-version VER=26.11.1"
 	@echo "  make set-os OS=9"
 	@echo "  make test-version VER=25.05.9 OS=9"
 
@@ -87,9 +87,9 @@ version:  ## Show current Slurm version
 		echo "No .env file (default: $(DEFAULT_VERSION))"; \
 	fi
 
-set-version:  ## Set Slurm version (usage: make set-version VER=24.11.7)
+set-version:  ## Set Slurm version (usage: make set-version VER=25.05.9)
 	@if [ -z "$(VER)" ]; then \
-		echo "Usage: make set-version VER=24.11.7"; \
+		echo "Usage: make set-version VER=25.05.9"; \
 		echo "Supported: $(SUPPORTED_VERSIONS)"; \
 		exit 1; \
 	fi
@@ -122,9 +122,9 @@ build-all:  ## Build images for all supported version/OS combinations
 	@echo ""
 	@echo "All version/OS combinations built"
 
-test-version:  ## Test a specific version/OS combo (usage: make test-version VER=24.11.7 OS=9)
+test-version:  ## Test a specific version/OS combo (usage: make test-version VER=25.05.9 OS=9)
 	@if [ -z "$(VER)" ]; then \
-		echo "Usage: make test-version VER=24.11.7 [OS=8|9|10]"; \
+		echo "Usage: make test-version VER=25.05.9 [OS=9|10]"; \
 		echo "Supported versions: $(SUPPORTED_VERSIONS)"; \
 		echo "Supported OS: $(SUPPORTED_ROCKY_VERSIONS)"; \
 		exit 1; \

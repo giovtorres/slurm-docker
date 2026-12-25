@@ -38,6 +38,39 @@ test_container_running() {
     fi
 }
 
+test_version_match() {
+    print_test "Slurm version matches build arg..."
+    ACTUAL=$(dexec scontrol version 2>/dev/null | head -1 | awk '{print $2}')
+    if [ -z "${EXPECTED_VERSION:-}" ] || [ "$EXPECTED_VERSION" = "unknown" ]; then
+        print_pass "No expected version available (no .env) - running v${ACTUAL}"
+        return 0
+    elif [ "$ACTUAL" = "$EXPECTED_VERSION" ]; then
+        print_pass "Container runs Slurm $ACTUAL as configured"
+    else
+        print_fail "Expected Slurm $EXPECTED_VERSION, container has $ACTUAL"
+        return 1
+    fi
+}
+
+# Guards the setpriv privilege-drop in docker-entrypoint.sh: a silently
+# un-dropped daemon would pass every functional test while running as root.
+test_daemon_privileges() {
+    print_test "Daemon privilege dropping..."
+    PSOUT=$(dexec bash -c "ps -eo comm=,user=" 2>/dev/null)
+    BAD=""
+    for pair in munged:munge slurmdbd:slurm slurmctld:slurm slurmrestd:slurmrest; do
+        proc=${pair%%:*}; want=${pair##*:}
+        got=$(echo "$PSOUT" | awk -v p="$proc" '$1==p {print $2; exit}')
+        [ "$got" = "$want" ] || BAD="$BAD $proc(user=${got:-absent},want=$want)"
+    done
+    if [ -z "$BAD" ]; then
+        print_pass "munged/slurmdbd/slurmctld/slurmrestd run as their designated users"
+    else
+        print_fail "Wrong process owner(s):$BAD"
+        return 1
+    fi
+}
+
 test_munge_auth() {
     print_test "MUNGE authentication..."
     if dexec bash -c "munge -n | unmunge" >/dev/null 2>&1; then
@@ -186,21 +219,22 @@ test_rest_api() {
 
     # Auto-detect API version from Slurm version. Each release ships a rolling
     # window of data_parser/openapi versions, so try newest first.
-    # `scontrol version` prints e.g. "slurm 26.05.6"; awk/cut keeps this portable
+    # `scontrol version` prints e.g. "slurm 26.11.1"; awk/cut keeps this portable
     # (BSD grep on macOS has no -P, which silently defaulted the version)
     SLURM_VER=$(dexec scontrol version 2>/dev/null | head -1 | awk '{print $2}' | cut -d. -f1,2)
-    [ -n "$SLURM_VER" ] || SLURM_VER="26.05"
+    [ -n "$SLURM_VER" ] || SLURM_VER="26.11"
     case "$SLURM_VER" in
-        24.11) API_VERSIONS="v0.0.41" ;;
         25.05) API_VERSIONS="v0.0.42" ;;
         25.11) API_VERSIONS="v0.0.44 v0.0.43 v0.0.42" ;;
         26.05) API_VERSIONS="v0.0.45 v0.0.44 v0.0.43" ;;
-        *)     API_VERSIONS="v0.0.45 v0.0.44 v0.0.43 v0.0.42" ;;
+        26.11) API_VERSIONS="v0.0.46 v0.0.45 v0.0.44 v0.0.43" ;;
+        *)     API_VERSIONS="v0.0.46 v0.0.45 v0.0.44 v0.0.43" ;;
     esac
 
     for API_VERSION in $API_VERSIONS; do
         if dexec curl -sf --unix-socket /var/run/slurmrestd/slurmrestd.socket \
             "http://localhost/slurm/${API_VERSION}/ping" >/dev/null 2>&1; then
+            API_VERSION_USED="$API_VERSION"
             print_pass "REST API responding (${API_VERSION})"
             return 0
         fi
@@ -210,6 +244,46 @@ test_rest_api() {
     return 1
 }
 
+# Exercises auth/jwt end to end: mint a token, then reach slurmrestd over its
+# TCP listener (the published 6820 path) instead of the unix socket's ident auth.
+test_rest_tcp_jwt() {
+    print_test "REST API over TCP with JWT (6820)..."
+    if [ -z "${API_VERSION_USED:-}" ]; then
+        print_fail "No usable API version from unix-socket test"
+        return 1
+    fi
+    # NOTE: `scontrol token` takes keyword args (`lifespan=`, `username=`),
+    # NOT getopt-style flags — `-t`/`-l` are rejected with "invalid option".
+    TOKEN=$(dexec scontrol token username=slurm lifespan=60 2>/dev/null \
+        | sed -n 's/^SLURM_JWT=//p')
+    if [ -z "$TOKEN" ]; then
+        print_fail "Could not mint JWT via scontrol token"
+        return 1
+    fi
+    if dexec curl -sf -m 15 -H "Authorization: Bearer ${TOKEN}" \
+        "http://localhost:6820/slurm/${API_VERSION_USED}/ping" >/dev/null 2>&1; then
+        print_pass "JWT accepted over TCP 6820 (${API_VERSION_USED})"
+    else
+        print_fail "JWT auth or TCP listener on 6820 failed"
+        return 1
+    fi
+}
+
+test_ssh_listen() {
+    print_test "SSH daemon listening..."
+    OK=""
+    if dexec bash -c "echo >/dev/tcp/127.0.0.1/22" 2>/dev/null; then OK=yes; fi
+    if [ -n "$OK" ] && ! bash -c "echo >/dev/tcp/localhost/${SSH_HOST_PORT:-2222}" 2>/dev/null; then
+        OK=""
+    fi
+    if [ -n "$OK" ]; then
+        print_pass "sshd up on 22 (container) and 2222 (host)"
+    else
+        print_fail "sshd not listening on 22 (container) or 2222 (host)"
+        return 1
+    fi
+}
+
 main() {
     if [ -f .env ]; then
         SLURM_VERSION=$(grep SLURM_VERSION .env | cut -d= -f2)
@@ -217,12 +291,15 @@ main() {
         SLURM_VERSION=$(dexec scontrol version 2>/dev/null | head -1 | awk '{print $2}')
         [ -n "$SLURM_VERSION" ] || SLURM_VERSION="unknown"
     fi
+    EXPECTED_VERSION="${SLURM_VERSION:-unknown}"
 
     print_header "Slurm Docker Test Suite (v${SLURM_VERSION})"
     echo ""
 
     test_container_running || true
+    test_version_match || true
     test_munge_auth || true
+    test_daemon_privileges || true
     test_mysql_connection || true
     test_slurmdbd || true
     test_slurmctld || true
@@ -235,6 +312,8 @@ main() {
     test_resource_tracking || true
     test_multi_node_job || true
     test_rest_api || true
+    test_rest_tcp_jwt || true
+    test_ssh_listen || true
 
     echo ""
     print_header "Test Summary"

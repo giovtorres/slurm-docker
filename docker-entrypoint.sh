@@ -14,6 +14,15 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
+# Run a command as another user (gosu replacement). setpriv ships in the
+# util-linux package (installed in the runtime image): sets uid/gid,
+# initializes supplementary groups, then execs while preserving the env.
+drop_privs() {
+    local user="$1"
+    shift
+    setpriv --reuid="$user" --regid="$user" --init-groups "$@"
+}
+
 wait_for_port() {
     local port=$1 name=$2 timeout=${3:-60}
     echo "-- Waiting for $name (port $port)..."
@@ -40,7 +49,7 @@ if [ -f /etc/munge/munge.key ]; then
     chown munge:munge /etc/munge/munge.key
     chmod 0400 /etc/munge/munge.key
 fi
-gosu munge /usr/sbin/munged -F &
+drop_privs munge /usr/sbin/munged -F &
 PIDS+=($!)
 # Wait for munge socket
 for i in $(seq 1 30); do
@@ -120,13 +129,13 @@ fi
 
 # --- slurmdbd ---
 echo "---> Starting slurmdbd..."
-gosu slurm /usr/sbin/slurmdbd -Dvvv &
+drop_privs slurm /usr/sbin/slurmdbd -Dvvv &
 PIDS+=($!)
 wait_for_port 6819 "slurmdbd"
 
 # --- slurmctld ---
 echo "---> Starting slurmctld..."
-gosu slurm /usr/sbin/slurmctld -i -Dvvv &
+drop_privs slurm /usr/sbin/slurmctld -i -Dvvv &
 PIDS+=($!)
 for i in $(seq 1 60); do
     if scontrol ping 2>/dev/null | grep -q "UP"; then
@@ -154,7 +163,7 @@ done
 echo "---> Starting slurmrestd..."
 mkdir -p /var/run/slurmrestd
 chown slurmrest:slurmrest /var/run/slurmrestd
-SLURM_JWT=daemon gosu slurmrest /usr/sbin/slurmrestd -vvv \
+drop_privs slurmrest env SLURM_JWT=daemon /usr/sbin/slurmrestd -vvv \
     unix:/var/run/slurmrestd/slurmrestd.socket 0.0.0.0:6820 &
 PIDS+=($!)
 

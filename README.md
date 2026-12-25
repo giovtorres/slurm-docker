@@ -1,6 +1,6 @@
 # slurm-docker
 
-All-in-one [Slurm](https://slurm.schedmd.com/) container on Rocky Linux (8, 9, or 10). Runs MariaDB,
+All-in-one [Slurm](https://slurm.schedmd.com/) container on Rocky Linux (9 or 10). Runs MariaDB,
 slurmdbd, slurmctld, slurmd (3 nodes), slurmrestd, and SSH in a single container.
 
 ## Quick start
@@ -14,10 +14,10 @@ Wait ~20 seconds, then `make shell` to access the cluster.
 
 ## Supported versions
 
-26.05.x (default), 25.11.x, 25.05.x, 24.11.x. Switch with:
+26.11.x (default), 26.05.x, 25.11.x, 25.05.x. Switch with:
 
 ```bash
-make set-version VER=26.05.6
+make set-version VER=26.11.1
 make rebuild
 ```
 
@@ -27,8 +27,8 @@ All settings go in `.env` (see `.env.example`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SLURM_VERSION` | `26.05.6` | Slurm version to build |
-| `ROCKY_VERSION` | `10` | Rocky Linux major version (8, 9, or 10) |
+| `SLURM_VERSION` | `26.11.1` | Slurm version to build |
+| `ROCKY_VERSION` | `10` | Rocky Linux major version (9 or 10) |
 | `MYSQL_USER` | `slurm` | MariaDB user |
 | `MYSQL_PASSWORD` | `password` | MariaDB password |
 | `EXTRA_PACKAGES` | | Additional packages to install at startup |
@@ -38,7 +38,7 @@ All settings go in `.env` (see `.env.example`):
 
 ### Slurm configs
 
-Version-specific configs in `config/{26.05,25.11,25.05,24.11}/slurm.conf`, shared configs in `config/common/`. Edit live:
+Version-specific configs in `config/{26.11,26.05,25.11,25.05}/slurm.conf`, shared configs in `config/common/`. Edit live:
 
 ```bash
 docker exec -it slurm vi /etc/slurm/slurm.conf
