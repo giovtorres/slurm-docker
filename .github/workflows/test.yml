@@ -10,6 +10,8 @@ on:
 jobs:
   test:
     name: "Slurm ${{ matrix.slurm_version }} / RL${{ matrix.rocky_version }}"
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -24,7 +26,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build image - Slurm ${{ matrix.slurm_version }} RL${{ matrix.rocky_version }} (${{ matrix.arch }})
         run: |
