@@ -6,15 +6,15 @@ on:
 
 env:
   # The Slurm version that `latest` and `latest-rl*` tags point to
-  LATEST_SLURM: '26.05.6'
+  LATEST_SLURM: '26.11.1'
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        slurm_version: ['26.05.6', '25.11.9', '25.05.9', '24.11.7']
-        rocky_version: ['8', '9', '10']
+        slurm_version: ['26.11.1', '26.05.6', '25.11.9', '25.05.9']
+        rocky_version: ['9', '10']
     steps:
       - uses: actions/checkout@v4
 
@@ -61,8 +61,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          # RL8: restrict to amd64 due to EPEL 8 aarch64 package gaps
-          platforms: ${{ matrix.rocky_version == '8' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
+          platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
             SLURM_VERSION=${{ matrix.slurm_version }}
